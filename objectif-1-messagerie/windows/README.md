@@ -24,3 +24,12 @@ Les écrans ne changent pas : votre travail est de **concevoir vos modèles TMod
 - `co.tamboai:TModeler:1.0.1` (Maven Central).
 - Init : `NGomaTm.kt` (`DB_VERSION` : l'incrémenter repart d'une base vide).
 - Exemple de modèle : `models/Note.kt`.
+
+## Ponts TModeler (sans interface)
+Les modèles (`models/`) et les trois ponts TModeler (`bridge/tm/`, point d'entrée `TmBridges`) implémentent les
+interfaces de `Bridges.kt` sans modifier les écrans ni `Main.kt`. `NGomaTm.start()` crée les tables de tous les modèles.
+```
+gradlew.bat test
+```
+lance 43 scénarios sans interface (comptes, conversations, publications, redémarrage). Détails, choix de conception,
+vérifications faites et limites : `MODELES.md`.

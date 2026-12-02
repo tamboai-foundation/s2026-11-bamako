@@ -1,0 +1,269 @@
+package ai.tambo.foundation.ngoma.bridge.tm
+
+import ai.tambo.foundation.ngoma.bridge.Conversation
+import ai.tambo.foundation.ngoma.bridge.Message
+import ai.tambo.foundation.ngoma.bridge.MessagingBridge
+import ai.tambo.foundation.ngoma.models.ConversationEntity
+import ai.tambo.foundation.ngoma.models.ConversationKind
+import ai.tambo.foundation.ngoma.models.MembershipEntity
+import ai.tambo.foundation.ngoma.models.MessageEntity
+import ai.tambo.foundation.ngoma.models.ReactionEntity
+import ai.tambo.foundation.ngoma.models.UserEntity
+import ai.tambo.tmodeler.field.operation.*
+import ai.tambo.tmodeler.ms.ext.*
+import ai.tambo.tmodeler.scheduler.TmsScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Conversations et messages, adossés à `ConversationEntity`, `MembershipEntity`, `MessageEntity` et `ReactionEntity`.
+ *
+ * Les listes exposées sont des copies à jour de la base : chaque écriture relit la base dans le même bloc de
+ * données puis republie. Une règle non respectée (message d'un autre, conversation inconnue, texte vide...) lève
+ * [BridgeException] et ne modifie rien.
+ */
+class TmMessagingBridge internal constructor(private val core: TmCore) : MessagingBridge {
+
+    private val list = MutableStateFlow<List<Conversation>>(emptyList())
+    override val conversations: StateFlow<List<Conversation>> = list
+
+    @Volatile
+    private var view = MessagingView.EMPTY
+    private val flows = ConcurrentHashMap<Long, MutableStateFlow<List<Message>>>()
+
+    context(TmsScope)
+    internal fun refresh() {
+        val next = Views.messaging(core.me, readUsers(), readConversations(), readMembers(), readMessages(), readReactions())
+        view = next
+        list.value = next.conversations
+        for ((id, flow) in flows) flow.value = next.messages[id].orEmpty()
+    }
+
+    override fun messages(conversationId: Long): StateFlow<List<Message>> =
+        flows.computeIfAbsent(conversationId) { MutableStateFlow(view.messages[it].orEmpty()) }
+
+    override fun lastMessage(conversationId: Long): Message? = view.last[conversationId]
+
+    override fun send(conversationId: Long, text: String, replyToId: Long?) {
+        val me = core.requireMe()
+        val body = text.trim()
+        if (body.isEmpty()) throw BridgeException("Le message est vide.")
+        inData {
+            val now = core.clock.now()
+            val membership = membershipOf(conversationId, me)
+            if (replyToId != null) {
+                val quoted = MessageEntity.tms.get(replyToId)
+                if (quoted == null || quoted.conversation_._id_ != conversationId) {
+                    throw BridgeException("Le message cité est introuvable.")
+                }
+            }
+            // Écrire d'abord les enfants (message, appartenance), la conversation en dernier.
+            val author = UserEntity.tms.get(me) ?: throw AccountException("Compte introuvable.")
+            val conversation = ConversationEntity.tms.get(conversationId) ?: throw BridgeException("Conversation introuvable.")
+            MessageEntity().also {
+                it.conversation_ = conversation
+                it.author_ = author
+                it.text_ = body
+                it.createdAt_ = now
+                it.replyToId_ = replyToId ?: 0L
+                it.save()
+            }
+            membership.lastReadAt_ = now // envoyer vaut lire
+            membership.update()
+            val fresh = ConversationEntity.tms.get(conversationId) ?: throw BridgeException("Conversation introuvable.")
+            fresh.lastActivityAt_ = maxOf(fresh.lastActivityAt_, now)
+            fresh.update()
+            refresh()
+        }
+    }
+
+    override fun edit(messageId: Long, text: String) {
+        val me = core.requireMe()
+        val body = text.trim()
+        if (body.isEmpty()) throw BridgeException("Le message est vide.")
+        inData {
+            val message = messageOf(messageId, me)
+            if (message.author_._id_ != me) throw BridgeException("Vous ne pouvez modifier que vos messages.")
+            if (message.deletedAt_ > 0) throw BridgeException("Ce message a été supprimé.")
+            message.text_ = body
+            message.editedAt_ = core.clock.now()
+            message.update()
+            refresh()
+        }
+    }
+
+    override fun delete(messageId: Long) {
+        val me = core.requireMe()
+        inData {
+            val message = messageOf(messageId, me)
+            if (message.author_._id_ != me) throw BridgeException("Vous ne pouvez supprimer que vos messages.")
+            if (message.deletedAt_ == 0L) {
+                reactionsOf(message).forEach { it.delete() }
+                message.text_ = ""
+                message.deletedAt_ = core.clock.now()
+                message.update()
+            }
+            refresh()
+        }
+    }
+
+    /** Réagir avec un emoji ; recommencer avec le même emoji retire la réaction. */
+    override fun react(messageId: Long, emoji: String) {
+        val me = core.requireMe()
+        val symbol = emoji.trim()
+        if (symbol.isEmpty()) throw BridgeException("L'emoji est vide.")
+        inData {
+            val message = messageOf(messageId, me)
+            if (message.deletedAt_ > 0) throw BridgeException("Ce message a été supprimé.")
+            val key = "$messageId:$me:$symbol"
+            val t = ReactionEntity.tms.lambda
+            val existing = ReactionEntity.tms.with(t).lazy().filter(t.pairKey eq key).build().firstOrNull()
+            if (existing != null) {
+                existing.delete()
+            } else {
+                val reactor = UserEntity.tms.get(me) ?: throw AccountException("Compte introuvable.")
+                ReactionEntity().also {
+                    it.message_ = message
+                    it.user_ = reactor
+                    it.emoji_ = symbol
+                    it.pairKey_ = key
+                    it.save()
+                }
+            }
+            refresh()
+        }
+    }
+
+    override fun markRead(conversationId: Long) {
+        val me = core.requireMe()
+        if (view.conversations.firstOrNull { it.id == conversationId }?.unread == 0) return
+        inData {
+            val membership = membershipOf(conversationId, me)
+            membership.lastReadAt_ = core.clock.now()
+            membership.update()
+            refresh()
+        }
+    }
+
+    override fun setPinned(conversationId: Long, value: Boolean) = setting(conversationId) { it.pinned_ = value }
+    override fun setMuted(conversationId: Long, value: Boolean) = setting(conversationId) { it.muted_ = value }
+    override fun setArchived(conversationId: Long, value: Boolean) = setting(conversationId) { it.archived_ = value }
+
+    /**
+     * Conversation à partir d'un nom, comme l'écran actuel la demande : si le nom est celui d'une autre personne,
+     * ouvre (ou crée) la conversation directe avec elle ; sinon crée un groupe de ce nom dont vous êtes le seul membre.
+     */
+    override fun createConversation(title: String): Long {
+        val me = core.requireMe()
+        val name = title.trim()
+        if (name.isEmpty()) throw BridgeException("Le nom est obligatoire.")
+        return inData {
+            val person = readUsers()
+                .filter { it.id != me && it.deletedAt == 0L && it.name.trim().equals(name, ignoreCase = true) }
+                .minByOrNull { it.id }
+            val id = if (person != null) directWith(me, person.id) else newConversation(me, ConversationKind.GROUP, name, emptyList())
+            refresh()
+            id
+        }
+    }
+
+    /** Ouvre la conversation directe avec [userId] (la crée si besoin) et renvoie son identifiant. */
+    fun openDirect(userId: Int): Long {
+        val me = core.requireMe()
+        return inData {
+            val id = directWith(me, userId.toLong())
+            refresh()
+            id
+        }
+    }
+
+    /** Crée un groupe nommé [title] avec vous et [memberIds] ; renvoie son identifiant. */
+    fun createGroup(title: String, memberIds: List<Int>): Long {
+        val me = core.requireMe()
+        val name = title.trim()
+        if (name.isEmpty()) throw BridgeException("Le nom du groupe est obligatoire.")
+        return inData {
+            val id = newConversation(me, ConversationKind.GROUP, name, memberIds.map { it.toLong() })
+            refresh()
+            id
+        }
+    }
+
+    /** Supprime les réactions d'un utilisateur (suppression de son compte). Appelé dans un bloc de données. */
+    context(TmsScope)
+    internal fun purgeUser(userId: Long) {
+        val person = UserEntity.tms.get(userId) ?: return
+        val t = ReactionEntity.tms.lambda
+        ReactionEntity.tms.with(t).lazy().filter(t.user eq person).build().forEach { it.delete() }
+    }
+
+    private fun setting(conversationId: Long, change: (MembershipEntity) -> Unit) {
+        val me = core.requireMe()
+        inData {
+            val membership = membershipOf(conversationId, me)
+            change(membership)
+            membership.update()
+            refresh()
+        }
+    }
+
+    context(TmsScope)
+    private fun membershipOf(conversationId: Long, me: Long): MembershipEntity {
+        val t = MembershipEntity.tms.lambda
+        return MembershipEntity.tms.with(t).lazy().filter(t.pairKey eq pairKey(conversationId, me)).build().firstOrNull()
+            ?: throw BridgeException("Conversation introuvable.")
+    }
+
+    /** Le message, à condition que [me] soit membre de sa conversation. */
+    context(TmsScope)
+    private fun messageOf(messageId: Long, me: Long): MessageEntity {
+        val message = MessageEntity.tms.get(messageId) ?: throw BridgeException("Message introuvable.")
+        membershipOf(message.conversation_._id_, me)
+        return message
+    }
+
+    context(TmsScope)
+    private fun reactionsOf(message: MessageEntity): List<ReactionEntity> {
+        val t = ReactionEntity.tms.lambda
+        return ReactionEntity.tms.with(t).lazy().filter(t.message eq message).build().toList()
+    }
+
+    context(TmsScope)
+    private fun directWith(me: Long, other: Long): Long {
+        if (other == me) throw BridgeException("Impossible d'ouvrir une conversation avec vous-même.")
+        Views.directBetween(me, other, readConversations(), readMembers())?.let { return it }
+        return newConversation(me, ConversationKind.DIRECT, "", listOf(other))
+    }
+
+    /** Crée la conversation et l'appartenance de chacun ; tout est vérifié avant la première écriture. */
+    context(TmsScope)
+    private fun newConversation(me: Long, kind: ConversationKind, title: String, others: List<Long>): Long {
+        val owner = UserEntity.tms.get(me) ?: throw AccountException("Compte introuvable.")
+        val members = (listOf(me) + others).distinct().map { id ->
+            UserEntity.tms.get(id)?.takeIf { it.deletedAt_ == 0L } ?: throw BridgeException("Utilisateur introuvable.")
+        }
+        val now = core.clock.now()
+        val conversation = ConversationEntity().also {
+            it.kind_ = kind
+            it.title_ = title
+            it.createdBy_ = owner
+            it.createdAt_ = now
+            it.lastActivityAt_ = now
+            it.save()
+        }
+        for (member in members) {
+            MembershipEntity().also {
+                it.user_ = member
+                it.conversation_ = conversation
+                it.pairKey_ = pairKey(conversation._id_, member._id_)
+                it.joinedAt_ = now
+                it.lastReadAt_ = now
+                it.save()
+            }
+        }
+        return conversation._id_
+    }
+
+    private fun pairKey(conversationId: Long, userId: Long) = "$conversationId:$userId"
+}

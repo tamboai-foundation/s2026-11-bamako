@@ -22,6 +22,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0")
+
+    testImplementation(kotlin("test"))
 }
+
+// Tests des ponts TModeler : sans interface, sur une base SQLite temporaire (`gradlew.bat test`).
+tasks.test { useJUnitPlatform() }
 
 application { mainClass.set("ai.tambo.foundation.ngoma.MainKt") }
