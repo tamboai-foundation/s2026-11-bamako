@@ -1,17 +1,44 @@
-# Objectif 1 : messagerie instantanée chiffrée de bout en bout, avec chatbot intégré
+# NGoma — Windows (Compose Desktop + TModeler)
 
-Objectif commun à toutes les équipes, **multiplateforme** (Linux, Windows, Mac, Android, iOS, web…).
-Chaque équipe choisit **une seule plateforme** et travaille dans son sous-dossier : `<plateforme>/`.
+Projet de départ Foundation. Package : `ai.tambo.foundation.ngoma`. Charte rouge (`#E0262D`).
 
-## Tâches (dans l'ordre : on ne reçoit la suivante qu'après avoir validé la précédente)
-1. Terminer la configuration complète de votre profil sur le site Foundation.
-2. Rejoindre l'organisation GitHub et ce dépôt.
-3. Choisir la plateforme de l'équipe.
-4. Installer l'environnement de travail complet (git, extensions, outils de compilation).
-5. Cloner le projet depuis ce dépôt et le compiler en local.
+## Lancer
+```
+gradlew.bat run
+```
+JDK 21 requis.
 
-Le détail et l'état de vos tâches sont sur le site Foundation, dans « Mes tâches ».
+## Écrans (Module 1 SI) — CRUD complet, branché sur les modèles TModeler
+Barre d'onglets à gauche : **Messages**, **Vidéos**, **Personnes**, **Profil**. L'application utilise les ponts TModeler
+(`Main.kt`) : tout ce qui est fait à l'écran est enregistré dans la base SQLite (`./data/`).
 
-## Séances live
-- Introduction aux systèmes d'information client/serveur
-- Introduction à la cryptographie
+| Module | Créer | Lire | Modifier | Supprimer |
+|---|---|---|---|---|
+| **1. Utilisateurs** | Inscription | Personnes (liste, recherche, détail), Profil | Profil : nom, description | Profil : supprimer mon compte (confirmation) |
+| **2. Conversations** | « + Nouveau » (une personne = conversation directe, plusieurs = groupe nommé) ; « Écrire un message » depuis Personnes | Liste (recherche, filtres), non lus | Épingler, sourdine, archiver, **renommer un groupe** | **Supprimer la conversation** (de ma liste, avec mon historique ; les autres la gardent) |
+| **2. Messages** | Envoyer, répondre | Fil de la conversation (auteur affiché dans un groupe) | Modifier ses messages, réagir | Supprimer ses messages |
+| **3. Publications** | Publier (photo ou vidéo facultatives + légende ; légende seule acceptée) | Fil page par page, « Mes vidéos » | Modifier la légende, j'aime | Supprimer (confirmation) |
+| **3. Commentaires** | Commenter, répondre | Sous chaque publication | Modifier le sien, aimer | Supprimer le sien |
+
+Un refus d'un pont (mot de passe incorrect, format non pris en charge, légende vide, élément disparu…) s'affiche à
+l'écran, sous le formulaire de connexion ou dans un bandeau rouge, au lieu de faire planter l'application. La lecture de
+la vidéo n'est pas incluse (aucun lecteur dans Compose Desktop) : à ajouter avec la bibliothèque de votre choix sur
+`Post.mediaPath`.
+
+## Mocks (mode démonstration)
+`src/main/kotlin/ai/tambo/foundation/ngoma/bridge/Bridges.kt` : interfaces `AccountBridge`, `MessagingBridge` et `VideoBridge`, avec leurs mocks (tout identifiant est accepté).
+Le point de bascule est l'objet `Bridges` dans `Main.kt` : il pointe sur `TmBridges()`. Pour revenir aux données de
+démonstration, y mettre `AccountBridgeMock()`, `MessagingBridgeMock()` et `VideoBridgeMock()`.
+
+## TModeler
+- `co.tamboai:TModeler:1.0.1` (Maven Central).
+- Init : `NGomaTm.kt` (`DB_VERSION` : l'incrémenter repart d'une base vide ; version 3 : suppression d'une conversation « pour soi »).
+- Exemple de modèle : `models/Note.kt`.
+
+## Ponts TModeler
+Les modèles (`models/`) et les trois ponts TModeler (`bridge/tm/`, point d'entrée `TmBridges`) implémentent les
+interfaces de `Bridges.kt` ; `Main.kt` les branche sur les écrans. `NGomaTm.start()` crée les tables de tous les modèles.
+```
+gradlew.bat test
+```
+lance les tests des ponts (sans interface). Détails, choix de conception, vérifications faites et limites : `MODELES.md`.
