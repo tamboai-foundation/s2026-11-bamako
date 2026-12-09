@@ -95,4 +95,12 @@ class ViewsTest {
         assertFalse(Views.isAbandoned(members, msgs))
         assertTrue(Views.isAbandoned(members, msgs, goneUsers = setOf(other)))
     }
+
+    @Test
+    fun `abandonnée quand tous ses comptes sont supprimés, même si personne ne l'avait retirée`() {
+        val msgs = listOf(msg(1, 10, other, 40))
+        val members = listOf(member(1, 10, me), member(2, 10, other))
+        assertTrue(Views.isAbandoned(members, msgs, goneUsers = setOf(me, other)))
+        assertFalse(Views.isAbandoned(members, msgs, goneUsers = setOf(other)))
+    }
 }

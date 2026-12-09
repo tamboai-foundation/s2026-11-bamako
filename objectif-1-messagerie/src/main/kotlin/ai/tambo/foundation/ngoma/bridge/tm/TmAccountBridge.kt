@@ -115,7 +115,8 @@ class TmAccountBridge internal constructor(private val core: TmCore) : AccountBr
     /**
      * Suppression définitive : les publications, j'aime et réactions de la personne disparaissent, ses
      * commentaires deviennent « supprimés », ses messages restent (auteur affiché « Utilisateur supprimé »),
-     * le compte est anonymisé et son identifiant redevient libre.
+     * le compte est anonymisé et son identifiant redevient libre. Les conversations que plus personne ne peut voir
+     * sont effacées ; on ne peut plus écrire dans une conversation directe avec ce compte.
      */
     override suspend fun deleteAccount() {
         val me = core.requireMe()
@@ -129,6 +130,7 @@ class TmAccountBridge internal constructor(private val core: TmCore) : AccountBr
             owner.passwordHash_ = ""
             owner.deletedAt_ = core.clock.now()
             owner.update()
+            core.messaging.purgeAbandonedOf(me)
             closeSession()
             core.refreshAll()
         }

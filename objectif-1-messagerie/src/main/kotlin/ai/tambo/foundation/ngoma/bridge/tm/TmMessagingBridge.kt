@@ -61,6 +61,9 @@ class TmMessagingBridge internal constructor(private val core: TmCore) : Messagi
             // Écrire d'abord les enfants (message, appartenance), la conversation en dernier.
             val author = UserEntity.tms.get(me) ?: throw AccountException("Compte introuvable.")
             val conversation = ConversationEntity.tms.get(conversationId) ?: throw BridgeException("Conversation introuvable.")
+            if (conversation.kind_ == ConversationKind.DIRECT && recipientGone(conversation, me)) {
+                throw BridgeException("Ce compte a été supprimé : vous ne pouvez plus lui écrire.")
+            }
             MessageEntity().also {
                 it.conversation_ = conversation
                 it.author_ = author
@@ -222,6 +225,15 @@ class TmMessagingBridge internal constructor(private val core: TmCore) : Messagi
         }
     }
 
+    /**
+     * Après la suppression d'un compte (déjà marquée en base) : efface les conversations de cette personne que plus
+     * personne ne peut voir. Appelé dans un bloc de données.
+     */
+    context(TmsScope)
+    internal fun purgeAbandonedOf(userId: Long) {
+        readMembers().filter { it.userId == userId }.map { it.convId }.distinct().forEach { purgeIfAbandoned(it) }
+    }
+
     /** Supprime les réactions d'un utilisateur (suppression de son compte). Appelé dans un bloc de données. */
     context(TmsScope)
     internal fun purgeUser(userId: Long) {
@@ -264,11 +276,22 @@ class TmMessagingBridge internal constructor(private val core: TmCore) : Messagi
     context(TmsScope)
     private fun directWith(me: Long, other: Long): Long {
         if (other == me) throw BridgeException("Impossible d'ouvrir une conversation avec vous-même.")
+        // Une conversation existante avec un compte supprimé ne se rouvre pas non plus.
+        UserEntity.tms.get(other)?.takeIf { it.deletedAt_ == 0L } ?: throw BridgeException("Utilisateur introuvable.")
         Views.directBetween(me, other, readConversations(), readMembers())?.let {
             reveal(it, me)
             return it
         }
         return newConversation(me, ConversationKind.DIRECT, "", listOf(other))
+    }
+
+    /** Vrai si l'autre personne d'une conversation directe a supprimé son compte : on ne peut plus lui écrire. */
+    context(TmsScope)
+    private fun recipientGone(conversation: ConversationEntity, me: Long): Boolean {
+        val t = MembershipEntity.tms.lambda
+        val other = MembershipEntity.tms.with(t).lazy().filter(t.conversation eq conversation).build().toList()
+            .firstOrNull { it.user_._id_ != me } ?: return false
+        return (UserEntity.tms.get(other.user_._id_)?.deletedAt_ ?: 1L) > 0L
     }
 
     /** Remet dans ma liste une conversation que j'avais supprimée (l'historique effacé le reste). */

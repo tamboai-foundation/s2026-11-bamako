@@ -20,6 +20,17 @@ Barre d'onglets à gauche : **Messages**, **Vidéos**, **Personnes**, **Profil**
 | **3. Publications** | Publier (photo ou vidéo facultatives + légende ; légende seule acceptée) | Fil page par page, « Mes vidéos » | Modifier la légende, j'aime | Supprimer (confirmation) |
 | **3. Commentaires** | Commenter, répondre | Sous chaque publication | Modifier le sien, aimer | Supprimer le sien |
 
+### Règles métier (appliquées par les ponts, pas seulement par les boutons)
+- **Seul l'auteur modifie ou supprime** son message, sa publication, son commentaire. Les autres membres peuvent
+  réagir, aimer, répondre, commenter.
+- Une conversation n'est visible et utilisable que par **ses membres** (lire, écrire, réagir, régler, renommer, supprimer).
+- Une seule conversation directe par paire de personnes ; pas de conversation avec soi-même, un inconnu ou un compte
+  supprimé ; on ne peut plus écrire à un compte supprimé. Un groupe se renomme par tout membre.
+- **Supprimer une conversation** la retire de **ma** liste avec mon historique ; les autres la gardent. Quand plus
+  personne ne peut la voir, elle est effacée de la base (y compris quand un compte supprimé était le dernier à la voir).
+- Compte : identifiant unique (casse et espaces ignorés), mot de passe de 6 caractères au moins, jamais stocké en clair.
+- Publication : une légende ou un média au moins. Commentaires : une réponse se rattache toujours au commentaire racine.
+
 Un refus d'un pont (mot de passe incorrect, format non pris en charge, légende vide, élément disparu…) s'affiche à
 l'écran, sous le formulaire de connexion ou dans un bandeau rouge, au lieu de faire planter l'application. La lecture de
 la vidéo n'est pas incluse (aucun lecteur dans Compose Desktop) : à ajouter avec la bibliothèque de votre choix sur
@@ -41,4 +52,4 @@ interfaces de `Bridges.kt` ; `Main.kt` les branche sur les écrans. `NGomaTm.sta
 ```
 gradlew.bat test
 ```
-lance les tests des ponts (sans interface). Détails, choix de conception, vérifications faites et limites : `MODELES.md`.
+lance les 72 scénarios des ponts (sans interface). Détails, choix de conception, vérifications faites et limites : `MODELES.md`.

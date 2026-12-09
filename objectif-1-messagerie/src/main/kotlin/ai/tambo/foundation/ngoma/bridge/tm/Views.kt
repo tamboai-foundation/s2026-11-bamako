@@ -113,11 +113,13 @@ internal object Views {
     /**
      * Vrai quand plus personne ne peut voir la moindre ligne de la conversation : tous ses membres (hors comptes
      * supprimés, [goneUsers]) l'ont retirée de leur liste, et aucun message n'est postérieur à la plus ancienne de
-     * ces suppressions. On peut alors l'effacer pour de bon.
+     * ces suppressions. On peut alors l'effacer pour de bon. Si tous les comptes sont supprimés, elle l'est aussi.
      */
     fun isAbandoned(members: List<MemberRow>, msgs: List<MsgRow>, goneUsers: Set<Long> = emptySet()): Boolean {
+        if (members.isEmpty()) return false
         val active = members.filter { it.userId !in goneUsers }
-        if (active.isEmpty() || !active.all { it.hidden }) return false
+        if (active.isEmpty()) return true // tous les comptes concernés sont supprimés
+        if (!active.all { it.hidden }) return false
         val cutoff = active.minOf { it.clearedAt }
         return msgs.all { it.createdAt <= cutoff }
     }

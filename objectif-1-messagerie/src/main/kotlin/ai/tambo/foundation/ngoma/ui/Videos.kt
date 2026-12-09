@@ -64,7 +64,7 @@ internal fun PostMiniature(post: Post, modifier: Modifier = Modifier) {
 }
 
 /**
- * Fil de vidéos façon TikTok (M1 SI, module 3) : défilement vertical page par page, publier, aimer, commenter,
+ * Fil de vidéos (M1 SI, module 3) : défilement vertical page par page, publier, aimer, commenter,
  * modifier et supprimer ses vidéos. La lecture vidéo n'est pas incluse (aucun lecteur dans Compose Desktop) :
  * à ajouter avec la bibliothèque de votre choix (vlcj, JavaFX Media…) sur `Post.mediaPath` (les photos sont affichées).
  */

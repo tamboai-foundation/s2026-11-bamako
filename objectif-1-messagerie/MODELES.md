@@ -110,7 +110,9 @@ bridges.messaging.createConversation("Kofi Mensah")
   changer. Un message plus récent la fait réapparaître, sans l'ancien historique ; `openDirect` ou un envoi la remet
   aussi dans la liste. Quand **plus personne** ne peut rien voir (tous les membres, hors comptes supprimés, l'ont
   supprimée et aucun message n'est postérieur à la plus ancienne suppression : `Views.isAbandoned`), la conversation,
-  ses messages, leurs réactions et les appartenances sont effacés pour de bon.
+  ses messages, leurs réactions et les appartenances sont effacés pour de bon. La suppression d'un **compte** applique
+  la même règle aux conversations de cette personne (`purgeAbandonedOf`) : une conversation que plus aucun compte actif
+  ne peut voir — ou dont tous les comptes sont supprimés — ne reste pas en base.
 - **Verrou des données.** TModeler sérialise les accès par un verrou **non réentrant** : jamais d'`inData` imbriqué.
   Les fonctions qui touchent aux données sont déclarées `context(TmsScope)` ; leur appelant ouvre le bloc.
 - **Volumes.** À chaque écriture le pont relit les tables concernées en entier (`Rows.kt`). C'est adapté à une
@@ -129,6 +131,20 @@ object Bridges {
 
 `NGomaTm.start()` crée **les tables de tous les modèles** (`tms.commit()` pour chacun) ; `DB_VERSION` passe à **3**
 (ajout de `hidden` et `clearedAt` sur `MembershipEntity`) : la base repart de zéro.
+
+### 4 ter. Règles métier
+
+Appliquées par les ponts : les écrans masquent les boutons (« Modifier » et « Supprimer » n'apparaissent que sur ses
+propres éléments), mais le refus vient du pont et lève une `BridgeException` au texte prêt à afficher.
+
+| Module | Règle |
+|---|---|
+| Messages | Seul l'auteur modifie ou supprime un message (« Vous ne pouvez modifier que vos messages. »). Un message supprimé ne se modifie plus, ne reçoit plus de réaction. Tout membre peut réagir. Un message cité doit être de la même conversation. |
+| Conversations | Toute action sur une conversation exige d'en être **membre** (« Conversation introuvable. » sinon, sans révéler son existence). Une seule conversation directe par paire ; pas avec soi-même, un inconnu ou un compte supprimé. Tout membre renomme un groupe ; une conversation directe ne se renomme pas. |
+| Comptes supprimés | On ne peut plus écrire dans une conversation directe avec un compte supprimé (« Ce compte a été supprimé : vous ne pouvez plus lui écrire. »), ni la rouvrir. Les messages déjà échangés restent, leur auteur est affiché « Utilisateur supprimé ». |
+| Publications | Seul l'auteur modifie la légende ou supprime la publication ; légende ou média obligatoire. Tout le monde peut aimer et commenter. |
+| Commentaires | Seul l'auteur modifie ou supprime son commentaire — **l'auteur de la publication ne modère pas** les commentaires des autres. Un commentaire supprimé ne se modifie plus et ne s'aime plus. Une réponse vise un commentaire de la même publication et se rattache toujours au commentaire racine. |
+| Comptes | Identifiant unique (casse et espaces ignorés), mot de passe de 6 caractères au moins, nom obligatoire à l'inscription. `updateProfile` ignore un nom vide (l'écran désactive « Enregistrer » dans ce cas) et met à jour la description. |
 
 ### 4 bis. CRUD par module (méthode du pont → écran)
 
@@ -149,59 +165,51 @@ s'affiche aussi dans la fenêtre : le voile d'un dialogue recouvre le bandeau du
 
 ## 5. Tests
 
-`gradlew.bat test`, sans interface, sur une base SQLite temporaire.
+`gradlew.bat test` : **72 scénarios**, sans interface, sur une base SQLite temporaire. `TestEnv` démarre la base une
+seule fois par processus (TModeler ne se démarre qu'une fois) et fournit une horloge déterministe ; `NGomaTest` vide
+les tables avant chaque test qui compte des lignes de toute la base (fil de publications, liste des personnes), les
+autres tests s'isolent par des identifiants de connexion uniques.
 
-**Tests ajoutés avec le branchement** (`src/test/`, 19 scénarios) :
-
-| Fichier | Couvre |
-|---|---|
-| `bridge/tm/ViewsTest` | titres direct/groupe, conversation supprimée absente puis de retour avec un message plus récent, historique effacé, `isAbandoned` (dont comptes supprimés) |
-| `bridge/tm/ConversationCrudTest` | `openDirect` (créer, retrouver, refus), `createGroup`, `rename` (refus), suppression pour soi, retour de la conversation, purge de la base quand tout le monde l'a supprimée, message postérieur qui l'empêche |
-| `bridge/MessagingBridgeMockTest` | le mode démonstration suit le même contrat |
-| `TestEnv` | base temporaire démarrée une fois par processus, horloge déterministe, identifiants uniques |
-
-**Tests décrits dans les versions précédentes de ce document** (`AccountBridgeTest`, `MessagingBridgeTest`,
-`VideoBridgeTest`, `EndToEndTest`, « 43 scénarios ») : **ils ne figurent pas dans l'archive reçue** (aucun dossier
-`src/test`, ni fichier d'intégration continue). Le tableau ci-dessous reste valable s'ils existent dans votre dépôt.
-
-| Fichier | Couvre |
-|---|---|
-| `AccountBridgeTest` | inscription, validations, identifiant unique, mot de passe jamais en clair, connexion, session après redémarrage, profil, suppression de compte |
-| `MessagingBridgeTest` | conversation directe / groupe, envoi, réponse, modification, suppression, droits, non lus par personne, réactions, réglages par personne, tri, persistance |
-| `VideoBridgeTest` | publication (légende, photo, vidéo), copie du média, publication invalide sans résidu, j'aime, commentaires et réponses, suppression en cascade, persistance |
-| `EndToEndTest` | une journée complète sur un poste : deux comptes, messages, publications, redémarrage, suppression de compte |
+| Fichier | Scénarios | Couvre |
+|---|---|---|
+| `AccountBridgeTest` | 12 | inscription, validations, identifiant unique, mot de passe jamais en clair, connexion, session après redémarrage, profil, suppression de compte |
+| `MessagingBridgeTest` | 16 | conversation directe / groupe, envoi, réponse, modification, suppression, droits, non lus par personne, réactions, réglages par personne, tri, persistance |
+| `VideoBridgeTest` | 14 | publication (légende, photo, vidéo), copie du média, publication invalide sans résidu, j'aime, commentaires et réponses, suppression en cascade, persistance |
+| `EndToEndTest` | 1 | une journée complète sur un poste : deux comptes, messages, publications, redémarrage, suppression de compte |
+| `BusinessRulesTest` | 9 | « qui peut quoi » : étranger à une conversation (11 actions refusées), réaction d'un membre, renommage, groupe avec inconnu ou supprimé, auteur seul pour publications et commentaires, compte supprimé (écrire, rouvrir, purge) |
+| `bridge/tm/ConversationCrudTest` | 10 | `openDirect` (créer, retrouver, refus), `createGroup`, `rename` (refus), suppression pour soi, retour de la conversation, purge quand tout le monde l'a supprimée, message postérieur qui l'empêche |
+| `bridge/tm/ViewsTest` | 7 | titres direct/groupe, conversation supprimée absente puis de retour avec un message plus récent, historique effacé, `isAbandoned` (comptes supprimés compris) |
+| `bridge/MessagingBridgeMockTest` | 3 | le mode démonstration suit le même contrat |
 
 ## 6. Ce qui a été vérifié, et ce qui ne l'a pas été
 
-**Vérifié.** Les 43 scénarios passent (compilateur Kotlin 2.0.21, langage 1.9, `-Xcontext-receivers`) contre un
-**simulateur** de l'API TModeler écrit à partir des sources de la bibliothèque (tables, clés locales, unicité, non
-nul, relations stockées en identifiants, copies indépendantes à la lecture, verrou non réentrant). Trois défauts
-injectés volontairement (cascade oubliée, droit d'édition retiré, non lus mal comptés) sont chacun détectés par un
-test. Les modèles passent le contrôle statique contre les sources de TModeler (12 modèles, 53 champs, 0 problème).
+**Vérifié (simulateur).** Les 72 scénarios passent (compilateur Kotlin 2.0.21, langage 1.9, `-Xcontext-receivers`)
+contre un **simulateur** de l'API TModeler écrit à partir des sources de la bibliothèque (tables, clés locales,
+unicité, non nul, relations stockées en identifiants, copies indépendantes à la lecture, verrou non réentrant).
+**Douze défauts injectés volontairement** sont chacun détectés par au moins un test : droit de modification et de
+suppression retiré pour les messages, les publications et les commentaires (6), contrôle d'appartenance retiré (accès
+à un message d'une conversation dont on n'est pas membre, renommage par un non-membre), écriture à un compte supprimé permise, réouverture d'une conversation avec un compte supprimé,
+purge oubliée à la suppression d'un compte, purge d'une conversation dont tous les comptes sont supprimés. Les modèles
+passent le contrôle statique contre les sources de TModeler (12 modèles, 53 champs, 0 problème).
 
-**Vérifié lors du branchement des écrans.** Même méthode, avec un nouveau simulateur TModeler écrit pour l'occasion
-(les anciens tests ne sont pas dans l'archive) et des **signatures Compose typées** (portées `RowScope`, `ColumnScope`,
-`BoxScope`, `LazyItemScope`) : **tout le projet, écrans et `Main.kt` compris, compile avec 0 erreur** (Kotlin 2.0.21,
-langage et API 1.9, `-Xcontext-receivers`) ; les 19 tests ci-dessus passent ; trois défauts injectés volontairement
-(conversation supprimée toujours listée, purge jamais déclenchée, conversation non ré-affichée par `openDirect`) sont
-chacun détectés ; un parcours de bout en bout (inscription, profil, publication, légende, commentaires et réponses,
-j'aime, suppressions, suppression du compte, identifiant libéré) et le comportement de `Feedback` (refus affiché sans
-exception, erreur technique masquée, 20 envois lancés en rafale restent dans l'ordre) passent.
+**Relu mais non exécuté : les écrans.** Les fichiers de `ui/` et `Main.kt` ont été relus un par un contre le contrat de
+`Bridges.kt` (mêmes signatures et mêmes types ; « Modifier » et « Supprimer » d'un message, d'une publication ou d'un
+commentaire ne sont affichés que sur ses propres éléments ; chaque appel de pont passe par `Feedback`). **Ils n'ont été ni compilés ni affichés** : ni Gradle,
+ni Compose Desktop, ni TModeler ne sont téléchargeables depuis l'environnement de travail (Maven Central, Google Maven
+et le portail Gradle y sont bloqués). Les dialogues (nouvelle conversation, renommer, suppressions) sont donc à essayer
+à la main une fois. La version reçue de ce document indiquait que les écrans compilaient avec 0 erreur sur des
+signatures Compose écrites à la main et que `Feedback` avait été testé ; ni ces signatures ni un test de `Feedback` ne
+figurent dans l'archive, je ne l'ai donc pas reproduit.
 
-**Non vérifié (ce qui reste).** Les écrans n'ont **jamais été affichés** : ni Gradle, ni Compose Desktop, ni TModeler ne
-sont téléchargeables depuis l'environnement de travail (Maven Central, Google Maven et le portail Gradle y sont
-bloqués). Le contrôle de compilation des écrans s'appuie sur des signatures Compose écrites de mémoire pour les seuls
-éléments utilisés ; il ne vérifie ni les règles du compilateur Compose, ni le rendu, ni la mise en page. Les dialogues
-(nouvelle conversation, renommer, suppressions) sont donc à essayer à la main une fois.
-
-Le simulateur reflète ma lecture de l'API, pas la bibliothèque elle-même : Maven Central n'était
-pas accessible depuis l'environnement de travail, donc `co.tamboai:TModeler:1.0.1` n'a pas pu être résolue, ni le
-projet compilé avec Gradle. Les mêmes tests s'exécutent sans changement sur la vraie bibliothèque : **le premier
-`gradlew.bat test` est la vérification qui compte** (le fichier d'intégration continue fourni le lance sur Windows).
-Points à surveiller à ce premier lancement :
+Le simulateur reflète ma lecture de l'API, pas la bibliothèque elle-même : `co.tamboai:TModeler:1.0.1` n'a pas pu être
+résolue, ni le projet compilé avec Gradle. Les mêmes tests s'exécutent sans changement sur la vraie bibliothèque : **le
+premier `gradlew.bat build` est la vérification qui compte** (le fichier d'intégration continue fourni le lance sur
+Windows). Points à surveiller à ce premier lancement :
 - `.accept(Note().clazz().getPackage())` enregistre-t-il bien tous les modèles du paquet `models` ?
 - lecture d'une relation facultative (`post.media.available()`) et affectation d'un `FileField` depuis un `TFile`.
 - durée des relectures complètes si les volumes grossissent.
+- les écrans : compilation Compose, premier affichage, puis un parcours à la main (inscription, deux comptes, message,
+  modification, suppression, publication, commentaire, suppression de compte).
 
 ## 7. Constats sur l'interface d'origine — tous traités
 
